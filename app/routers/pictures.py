@@ -8,9 +8,11 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, RedirectResponse
 from sqlmodel import Session, SQLModel
 
+from app.auth import check_permission
 from app.database import get_session
 from app.models.tables import (
     Component,
+    Hierarchy,
     Inventory,
     InventoryInstance,
     Module,
@@ -19,8 +21,8 @@ from app.models.tables import (
     Unit,
     User,
 )
-from app.routers.attachments import UPLOAD_ROOT, _owner_dir
-from app.routers.auth import require_permission
+from app.routers.attachments import _owner_dir
+from app.routers.auth import get_current_user
 
 router = APIRouter()
 
@@ -32,6 +34,8 @@ OWNER_MODELS: dict[str, Type[SQLModel]] = {
     "component": Component,
     "inventory": Inventory,
     "inventory_instance": InventoryInstance,
+    # Entity List catalog (Definitions → Entity List)
+    "hierarchy": Hierarchy,
 }
 
 ALLOWED_IMAGE_TYPES = {
@@ -52,6 +56,19 @@ def _get_owner(session: Session, owner_type: str, owner_id: int):
     if not entity:
         raise HTTPException(status_code=404, detail="Entity not found.")
     return owner_type_normalized, entity
+
+
+def _assert_picture_permission(user: User, owner_type: str, *, write: bool) -> None:
+    """Entity List uses hierarchy permissions; installed/inventory use systems."""
+    if owner_type == "hierarchy":
+        permission = "edit_hierarchy" if write else "view_hierarchy"
+    else:
+        permission = "edit_systems" if write else "view_systems"
+    if not check_permission(user, permission):
+        raise HTTPException(
+            status_code=403,
+            detail=f"User does not have permission: {permission}",
+        )
 
 
 def _picture_path(owner_type: str, owner_id: int, ext: str) -> Path:
@@ -87,9 +104,10 @@ async def upload_picture(
     owner_id: int = Form(...),
     file: UploadFile = File(...),
     session: Session = Depends(get_session),
-    current_user: User = Depends(require_permission("edit_systems")),
+    current_user: User = Depends(get_current_user),
 ):
     owner_type_normalized, entity = _get_owner(session, owner_type, owner_id)
+    _assert_picture_permission(current_user, owner_type_normalized, write=True)
 
     content_type = (file.content_type or "").lower()
     ext = Path(file.filename or "upload").suffix.lower()
@@ -133,10 +151,16 @@ def copy_picture(
     to_owner_type: str = Form(...),
     to_owner_id: int = Form(...),
     session: Session = Depends(get_session),
-    current_user: User = Depends(require_permission("edit_systems")),
+    current_user: User = Depends(get_current_user),
 ):
-    _, source_entity = _get_owner(session, from_owner_type, from_owner_id)
-    to_owner_type_normalized, target_entity = _get_owner(session, to_owner_type, to_owner_id)
+    from_owner_type_normalized, source_entity = _get_owner(
+        session, from_owner_type, from_owner_id
+    )
+    to_owner_type_normalized, target_entity = _get_owner(
+        session, to_owner_type, to_owner_id
+    )
+    _assert_picture_permission(current_user, from_owner_type_normalized, write=False)
+    _assert_picture_permission(current_user, to_owner_type_normalized, write=True)
 
     source_picture_url = getattr(source_entity, "picture_url", None)
     if not source_picture_url:
@@ -168,9 +192,10 @@ def delete_picture(
     owner_type: str,
     owner_id: int,
     session: Session = Depends(get_session),
-    current_user: User = Depends(require_permission("edit_systems")),
+    current_user: User = Depends(get_current_user),
 ):
     owner_type_normalized, entity = _get_owner(session, owner_type, owner_id)
+    _assert_picture_permission(current_user, owner_type_normalized, write=True)
     picture_url = getattr(entity, "picture_url", None)
     if not picture_url:
         return None
@@ -187,9 +212,10 @@ def get_picture(
     owner_type: str,
     owner_id: int,
     session: Session = Depends(get_session),
-    current_user: User = Depends(require_permission("view_systems")),
+    current_user: User = Depends(get_current_user),
 ):
-    _, entity = _get_owner(session, owner_type, owner_id)
+    owner_type_normalized, entity = _get_owner(session, owner_type, owner_id)
+    _assert_picture_permission(current_user, owner_type_normalized, write=False)
     picture_url = getattr(entity, "picture_url", None)
     if not picture_url:
         raise HTTPException(status_code=404, detail="Picture not found.")

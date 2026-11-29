@@ -12,6 +12,7 @@ from sqlmodel import Session, SQLModel, select
 from app.models.tables import (
     Component,
     EntityAttachment,
+    Hierarchy,
     Inventory,
     InventoryInstance,
     Module,
@@ -30,6 +31,7 @@ OWNER_MODELS: dict[str, Type[SQLModel]] = {
     "component": Component,
     "inventory": Inventory,
     "inventory_instance": InventoryInstance,
+    "hierarchy": Hierarchy,
 }
 
 

@@ -19,7 +19,10 @@ router = APIRouter()
 
 @router.post("/hierarchies/", response_model=schemas.HierarchyRead, tags=["hierarchy"])
 def create_hierarchy(entry: schemas.HierarchyCreate, session: Session = Depends(get_session), current_user: User = Depends(require_permission("create_hierarchy"))):
-    db_entry = create_hierarchy_entry(session, entry.model_dump())
+    payload = entry.model_dump()
+    # Pictures are uploaded via /pictures/ after create — ignore any client path.
+    payload["picture_url"] = None
+    db_entry = create_hierarchy_entry(session, payload)
     session.commit()
     session.refresh(db_entry)
     return db_entry
@@ -29,7 +32,9 @@ def create_hierarchy_batch(entries: List[schemas.HierarchyCreate], session: Sess
     next_id = get_next_hierarchy_id(session)
     db_entries = []
     for entry in entries:
-        db_entry = Hierarchy(**entry.model_dump())
+        payload = entry.model_dump()
+        payload["picture_url"] = None
+        db_entry = Hierarchy(**payload)
         db_entry.id = next_id
         next_id += 1
         db_entries.append(db_entry)
@@ -131,6 +136,11 @@ def delete_hierarchy(hierarchy_id: int, session: Session = Depends(get_session),
     entry = session.get(Hierarchy, hierarchy_id)
     if not entry:
         raise HTTPException(status_code=404, detail="Hierarchy entry not found")
+    picture_url = getattr(entry, "picture_url", None)
+    if picture_url:
+        from app.routers.pictures import _delete_picture_files
+
+        _delete_picture_files("hierarchy", hierarchy_id, picture_url)
     session.delete(entry)
     session.commit()
     return {"ok": True}

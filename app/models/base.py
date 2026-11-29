@@ -302,6 +302,8 @@ class HierarchyCommon(SQLModel):
     parent_id: Optional[int] = None
     # Short code used in PN/SN templates (e.g. ACU -> SA, Harness Antenna -> HA)
     abbreviation: Optional[str] = None
+    # Square catalog photo shown in Entity List and Tree Builder nodes
+    picture_url: Optional[str] = None
 
 
 class HierarchyBase(HierarchyCommon):
